@@ -1,0 +1,1790 @@
+---
+title: "Chapitre empirique — Nudges et comportements de conformité"
+author: "Ton nom"
+date: "`r Sys.Date()`"
+output: pdf_document
+
+---
+
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE
+)
+
+library(haven)
+library(dplyr)
+library(tidyr)
+library(stringr)
+library(ggplot2)
+library(fixest)
+library(broom)
+library(modelsummary)
+library(purrr)
+library(labelled)
+library(tibble)
+library(flextable)
+library(officer)
+library(gt)
+library(scales)
+
+```
+
+
+---
+
+#  Problématique et hypothèses
+
+
+> Ce mémoire cherche à évaluer dans quelle mesure les nudges permettent de modifier efficacement les comportements individuels, et à identifier les types de nudges les plus efficaces. Pour répondre à cette question, je m’appuie sur la réplication d’une méta-analyse récente consacrée aux expériences randomisées sur la conformité fiscale. L’intérêt de cette littérature est qu’elle permet de comparer, dans un cadre expérimental, plusieurs formes d’interventions comportementales appliquées à un même domaine de politique publique. L’article de référence cherche explicitement à répondre à des questions portant sur l’efficacité moyenne des nudges, leur hiérarchie relative, leur persistance dans le temps et leur hétérogénéité selon les groupes de contribuables et les contextes. :contentReference[oaicite:7]{index=7} :contentReference[oaicite:8]{index=8}
+
+> L’objectif de ce chapitre est double. Il s’agit d’abord d’estimer l’effet moyen des nudges sur la conformité fiscale, puis de comparer l’efficacité relative des nudges dissuasifs et non dissuasifs. Dans un second temps, l’analyse examine si cette hiérarchie varie selon certaines caractéristiques des études et selon le type de comportement de conformité observé.
+
+## Hypothèses
+
+> **H1.** Les nudges ont en moyenne un effet positif sur les comportements de conformité.  
+> **H2.** Les nudges dissuasifs sont plus efficaces que les nudges non dissuasifs.  
+> **H3.** Parmi les nudges non dissuasifs, les appels moraux, les normes sociales et les messages de bien public restent globalement moins efficaces que les nudges dissuasifs.  
+> **H4.** Les effets des nudges sont plus forts à court terme qu’à long terme.  
+> **H5.** L’efficacité relative des nudges varie selon le comportement observé : paiement, dépôt ou déclaration.
+
+
+# Revue de littérature
+
+
+> La littérature sur les nudges s’inscrit dans le cadre plus large de l’architecture des choix. Les nudges sont généralement définis comme des interventions qui orientent les décisions sans supprimer la liberté de choix ni modifier fortement les incitations économiques. Cette approche a été étudiée dans de nombreux domaines, notamment l’épargne, la santé, l’environnement ou les politiques sociales. Les références classiques incluent notamment Thaler et Sunstein ainsi que plusieurs travaux plus récents de synthèse, également mobilisés dans l’article de référence. :contentReference[oaicite:9]{index=9} :contentReference[oaicite:10]{index=10}
+
+> Dans le domaine fiscal, cette littérature dialogue avec les approches économiques traditionnelles de la conformité, qui insistent sur le rôle de la dissuasion, du risque de contrôle et des sanctions, mais aussi avec une littérature plus récente sur la morale fiscale, les normes sociales et la coopération citoyenne. Les travaux de Becker, Allingham et Sandmo, Andreoni et al., Alm, Torgler ou Luttmer et Singhal constituent ici des points d’appui importants. :contentReference[oaicite:11]{index=11} :contentReference[oaicite:12]{index=12}
+
+> L’article répliqué s’inscrit à l’intersection de ces deux courants. Il rassemble les estimations issues d’essais contrôlés randomisés portant sur la conformité fiscale et cherche à répondre à six questions centrales : les nudges sont-ils efficaces, dans quelle mesure, quels types de nudges fonctionnent le mieux, les effets persistent-ils à long terme, quels contribuables y répondent le plus, et ces effets sont-ils spécifiques à certains contextes ? :contentReference[oaicite:13]{index=13}
+
+> La contribution de ce mémoire est de reproduire les principaux résultats économétriques de cette méta-analyse, puis d’en proposer une lecture structurée autour de l’efficacité moyenne des nudges, de la comparaison entre types de nudges, et d’une extension personnelle selon le type de comportement de conformité observé.
+
+---
+
+# Données et construction de l’échantillon
+
+
+> Les données utilisées proviennent de la base associée à la méta-analyse de référence. L’unité d’observation est une estimation d’effet de traitement extraite d’une étude expérimentale. L’article distingue plusieurs échantillons selon la nature de la variable dépendante et selon le caractère principal ou non principal des estimations. L’échantillon de référence, sur lequel repose l’analyse principale, se concentre sur les mesures de conformité extensive et sur les estimations principales des études ; il comprend 53 articles et 270 estimations. :contentReference[oaicite:14]{index=14} :contentReference[oaicite:15]{index=15}
+
+
+
+```{r}
+data <- read_dta("total_sample.dta")
+
+dim(data)
+names(data)
+
+data_base <- data %>%
+  filter(baseline_sample == 1)
+
+cat("Nombre d'observations (baseline) :", nrow(data_base), "\n")
+cat("Nombre de papiers :", n_distinct(data_base$paperID), "\n")
+
+tab_na <- function(x) as.data.frame(table(x, useNA = "ifany"))
+
+tab_na(data_base$baseline_comparison)
+tab_na(data_base$det)
+tab_na(data_base$nondet)
+tab_na(data_base$reminder)
+
+lapply(
+  data_base[c("baseline_comparison", "det", "nondet", "reminder")],
+  function(x) attr(x, "labels")
+)
+
+```
+
+## Texte méthodologique à insérer
+
+> Une étape préalable consiste à vérifier le codage exact des variables décrivant le plan expérimental. En particulier, la variable identifiant le groupe de comparaison doit permettre de distinguer les expériences où le groupe témoin reçoit un rappel de celles où il ne reçoit aucune communication. Cette distinction est essentielle car le modèle principal de l’article sépare explicitement l’effet du rappel de celui des nudges dissuasifs et non dissuasifs. :contentReference[oaicite:16]{index=16}
+
+---
+
+#  Construction de la variable dépendante
+
+> La variable dépendante principale est la taille d’effet de traitement sur la conformité extensive, notée `pure_coeff` dans la base. Conformément à l’article de référence, cette variable est winsorisée aux 5e et 95e percentiles afin de limiter l’influence des observations extrêmes tout en conservant l’ensemble des estimations dans l’échantillon. :contentReference[oaicite:17]{index=17}
+
+
+```{r}
+
+winsor_5_95 <- function(x) {
+  q <- quantile(x, probs = c(0.05, 0.95), na.rm = TRUE)
+  pmin(pmax(x, q[1]), q[2])
+}
+
+data_base <- data_base %>%
+  mutate(
+    y_raw = pure_coeff,
+    y = winsor_5_95(pure_coeff),
+    y_t = pure_tval
+  )
+
+summary(data_base$y_raw)
+summary(data_base$y)
+
+```
+# Statistiques descriptives
+
+```{r}
+
+desc_y <- tibble(
+  Variable = "y",
+  `Nombre d'observations` = sum(!is.na(data_base$y)),
+  `Moyenne` = mean(data_base$y, na.rm = TRUE),
+  `Médiane` = median(data_base$y, na.rm = TRUE),
+  `Écart-type` = sd(data_base$y, na.rm = TRUE),
+  `Minimum` = min(data_base$y, na.rm = TRUE),
+  `Maximum` = max(data_base$y, na.rm = TRUE)
+)
+
+desc_y %>%
+  gt() %>%
+  fmt_number(
+    columns = c(`Moyenne`, `Médiane`, `Écart-type`, `Minimum`, `Maximum`),
+    decimals = 3
+  ) %>%
+  cols_align(
+    align = "center",
+    columns = -Variable
+  ) %>%
+  cols_align(
+    align = "left",
+    columns = Variable
+  ) %>%
+  tab_header(
+    title = md("**Tableau 1. Statistiques descriptives de la variable dépendante**")
+  ) %>%
+  tab_source_note(
+    source_note = md("*Lecture :* `y` correspond à la taille d’effet winsorisée.")
+  ) %>%
+  tab_options(
+    table.font.size = px(12),
+    heading.align = "center",
+    column_labels.font.weight = "bold",
+    table.border.top.width = px(1),
+    table.border.bottom.width = px(1),
+    heading.border.bottom.width = px(1),
+    column_labels.border.top.width = px(1),
+    column_labels.border.bottom.width = px(1),
+    data_row.padding = px(6),
+    source_notes.font.size = px(11)
+  )
+
+```
+> Les statistiques descriptives permettent d’apprécier l’ordre de grandeur moyen des tailles d’effet observées dans la littérature. Elles donnent également une première indication sur l’hétérogénéité des résultats et sur la présence éventuelle de valeurs extrêmes, ce qui justifie le recours à la winsorisation.
+
+
+## Graphique avant / après winsorisation
+
+```{r}
+mean_y_raw   <- mean(data_base$y_raw, na.rm = TRUE)
+median_y_raw <- median(data_base$y_raw, na.rm = TRUE)
+
+mean_y   <- mean(data_base$y, na.rm = TRUE)
+median_y <- median(data_base$y, na.rm = TRUE)
+
+plot_df <- data_base %>%
+  select(y_raw, y) %>%
+  pivot_longer(
+    cols = everything(),
+    names_to = "version",
+    values_to = "value"
+  ) %>%
+  mutate(
+    version = recode(
+      version,
+      y_raw = "Avant winsorisation",
+      y = "Après winsorisation"
+    )
+  ) %>%
+  filter(!is.na(value))
+
+stats_df <- tibble(
+  version = c(
+    "Avant winsorisation", "Avant winsorisation",
+    "Après winsorisation", "Après winsorisation"
+  ),
+  stat = c("Médiane", "Moyenne", "Médiane", "Moyenne"),
+  xintercept = c(median_y_raw, mean_y_raw, median_y, mean_y)
+)
+
+ggplot(plot_df, aes(x = value)) +
+  geom_histogram(
+    bins = 35,
+    fill = "grey80",
+    color = "black",
+    linewidth = 0.3
+  ) +
+  geom_vline(
+    data = stats_df,
+    aes(xintercept = xintercept, linetype = stat),
+    linewidth = 0.8,
+    color = "black"
+  ) +
+  scale_linetype_manual(
+    values = c("Médiane" = "solid", "Moyenne" = "dashed"),
+    name = NULL
+  ) +
+  facet_wrap(~version, scales = "fixed") +
+  labs(
+    title = "Distribution de la taille d’effet avant et après winsorisation",
+    x = "Taille d’effet",
+    y = "Nombre d’estimations"
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    legend.position = "bottom",
+    legend.box = "horizontal",
+    strip.text = element_text(face = "bold"),
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    axis.title = element_text(face = "bold")
+  )
+
+```
+
+## 3.5.3 Composition de l’échantillon par type de nudge
+
+> L’échantillon de référence ne contient pas les estimations correspondant aux rappels purs. Il regroupe uniquement les effets de traitement de type non-dissuasif, rappel + non-dissuasion, dissuasion, et rappel + dissuasion. Autrement dit, la variable reminder n’a pas vocation à apparaître dans les statistiques descriptives de l’échantillon de référence comme une catégorie de traitement autonome. Ce point est cohérent avec la construction de l’échantillon par les auteurs, qui excluent explicitement les effets de rappel pur r de l’analyse principale. 
+
+> En revanche, l’article distingue bien plusieurs catégories de nudges dans l’échantillon de référence : les nudges dissuasifs, ainsi que plusieurs sous-catégories de nudges non dissuasifs. Le tableau descriptif de l’article indique, pour l’échantillon de référence de 270 estimations, 126 nudges dissuasifs, 39 nudges orientés vers le bien public, 40 nudges de norme sociale, 16 nudges d’appel moral et 49 autres nudges non dissuasifs. 
+
+
+```{r}
+# Diagnostic sur les catégories détaillées
+data_base %>%
+  mutate(
+    n_flags = rowSums(across(c(deterrence, moral_appeal, social_norm, public_good),
+                             ~ .x == 1), na.rm = TRUE)
+  ) %>%
+  count(n_flags)
+
+
+data_base %>%
+  summarise(
+    deterrence = sum(deterrence == 1, na.rm = TRUE),
+    moral_appeal = sum(moral_appeal == 1, na.rm = TRUE),
+    social_norm = sum(social_norm == 1, na.rm = TRUE),
+    public_good = sum(public_good == 1, na.rm = TRUE),
+    reminder = sum(reminder == 1, na.rm = TRUE)
+  )
+```
+
+
+### Construction de la variable catégorielle hiérarchique
+
+```{r}
+
+data_base <- data_base %>%
+  mutate(
+    nudge_detail_h = case_when(
+      deterrence == 1   ~ "Deterrence",
+      moral_appeal == 1 ~ "Moral appeal",
+      social_norm == 1  ~ "Social norm",
+      public_good == 1  ~ "Public good",
+      nondet == 1       ~ "Other",
+      TRUE              ~ NA_character_
+    ),
+    nudge_detail_h = factor(
+      nudge_detail_h,
+      levels = c(
+        "Deterrence",
+        "Moral appeal",
+        "Social norm",
+        "Public good",
+        "Other"
+      )
+    )
+  )
+
+# Tableau lisible
+tab_nudges <- data_base %>%
+  count(nudge_detail_h) %>%
+  mutate(
+    freq = 100 * n / sum(n),
+    nudge_detail_h = recode(
+      nudge_detail_h,
+      "Deterrence"   = "Nudges dissuasifs",
+      "Moral appeal" = "Appels moraux",
+      "Social norm"  = "Normes sociales",
+      "Public good"  = "Messages de bien public",
+      "Other"        = "Autres nudges non dissuasifs"
+    )
+  ) %>%
+  rename(
+    `Type de nudge` = nudge_detail_h,
+    `Effectif` = n,
+    `Fréquence (%)` = freq
+  ) %>%
+  gt() %>%
+  fmt_number(
+    columns = `Fréquence (%)`,
+    decimals = 1,
+    dec_mark = ","
+  ) %>%
+  cols_align(
+    align = "center",
+    columns = c(`Effectif`, `Fréquence (%)`)
+  ) %>%
+  tab_header(
+    title = md("**Composition de l’échantillon de référence par type de nudge**")
+  ) %>%
+  tab_source_note(
+    source_note = "Lecture : le tableau présente la répartition des 270 estimations de l’échantillon de référence selon le type de nudge."
+  ) %>%
+  opt_row_striping()
+
+tab_nudges
+
+```
+
+> Afin d’obtenir des catégories exclusives, j’ai reconstruit une variable hiérarchique suivant la règle adoptée dans l’article. Les observations combinant plusieurs composantes sont classées en priorité comme dissuasives, puis comme appels moraux, puis comme normes sociales, puis comme nudges de bien public. Les observations non classées dans ces trois sous-catégories non dissuasives sont regroupées dans une catégorie “autres nudges ”. Cette procédure permet de rapprocher les effectifs obtenus de ceux présentés dans le tableau descriptif de l’article.
+
+# 3.6 Modèle économétrique principal
+
+> Le modèle principal de l’article ne fait pas intervenir la variable reminder comme type de traitement autonome dans l’échantillon de référence. En effet, les rappels purs r sont exclus de cet échantillon. Le coefficient associé au “Reminder” dans la spécification principale correspond en réalité à une variable de design expérimental indiquant si le groupe de contrôle reçoit une lettre de rappel ou aucune communication. Ainsi, l’effet du rappel est identifié par comparaison entre deux protocoles expérimentaux différents, à type de nudge donné.
+
+> Plus précisément, lorsque le groupe contrôle ne reçoit aucune communication, les effets observés pour un nudge non dissuasif ou dissuasif correspondent respectivement à r+n et r+d. Lorsque le groupe contrôle reçoit déjà un rappel, les effets correspondants deviennent n et d. L’écart entre ces deux protocoles permet donc d’identifier l’effet propre du rappel 
+r
+r. Les auteurs formalisent cette stratégie par la spécification :
+
+> ComplianceEffecti,p = α*Reminderp + β*Deterrencei,p + γ*NonDeterrencei,p + εi,p
+où Reminderp indique le type de groupe contrôle utilisé dans l’étude.
+
+## 3.6.1 Vérification du codage de baseline_comparison et construction de la variable de design
+
+```{r}
+# Vérification du codage
+tab_na(data_base$baseline_comparison)
+attr(data_base$baseline_comparison, "labels")
+
+# Recodage du design expérimental
+data_base <- data_base %>%
+  mutate(
+    no_letter_design = case_when(
+      baseline_comparison == 1 ~ 1,  # No letter
+      baseline_comparison == 2 ~ 0,  # Baseline letter
+      TRUE ~ NA_real_
+    ),
+    det_bin = case_when(
+      det == 1 ~ 1,
+      det == 0 ~ 0,
+      TRUE ~ NA_real_
+    ),
+    nondet_bin = case_when(
+      nondet == 1 ~ 1,
+      nondet == 0 ~ 0,
+      TRUE ~ NA_real_
+    )
+  )
+
+# Vérification
+data_base %>%
+  count(no_letter_design)
+```
+
+> La variable baseline_comparison permet d’identifier la composition du groupe de contrôle. Les labels de la base indiquent que la modalité 1 correspond à un groupe contrôle ne recevant aucune communication (“No letter”), tandis que la modalité 2 correspond à un groupe contrôle recevant une lettre de rappel (“Baseline letter”). Les effectifs observés sont de 147 et 123 estimations respectivement, ce qui est cohérent avec l’article, qui souligne que l’échantillon comporte environ autant d’estimations issues de ces deux plans expérimentaux. 
+
+> Cette variable est centrale pour la spécification principale. En effet, le coefficient associé au “Reminder” dans le modèle de référence ne correspond pas à un rappel pur observé comme traitement autonome dans l’échantillon de référence, mais à une différence entre deux designs expérimentaux : un groupe contrôle sans communication et un groupe contrôle recevant une lettre de rappel. L’effet du rappel est ainsi identifié entre études par la différence (r+n)−n=r ou (r+d)−d=r.
+
+> La variable no_letter_design indique la nature du groupe de contrôle utilisé dans chaque étude. Elle vaut 1 lorsque le groupe contrôle ne reçoit aucune communication et 0 lorsqu’il reçoit une lettre de rappel. Elle ne doit donc pas être interprétée comme un rappel pur au niveau du traitement, mais comme une caractéristique du protocole expérimental. Le coefficient α capte ainsi l’effet du rappel par différence entre deux designs expérimentaux distincts.
+
+## 3.6.2 Estimation du modèle principal
+
+```{r}
+
+m_ref <- feols(
+  y ~ 0 + no_letter_design + det_bin + nondet_bin,
+  data = data_base,
+  cluster = ~paperID
+)
+
+coef_main <- c(
+  "no_letter_design" = "Reminder",
+  "det_bin" = "Deterrence",
+  "nondet_bin" = "Non-deterrence"
+)
+
+m_ref <- feols(
+  y ~ 0 + no_letter_design + det_bin + nondet_bin,
+  data = data_base,
+  cluster = ~paperID
+)
+
+coef_main <- c(
+  "no_letter_design" = "Contrôle sans lettre",
+  "det_bin" = "Nudges dissuasifs",
+  "nondet_bin" = "Nudges non dissuasifs"
+)
+
+tab_main_ft <- modelsummary(
+  list("Modèle principal" = m_ref),
+  coef_map = coef_main,
+  estimate = "{estimate}{stars}",
+  statistic = "({std.error})",
+  stars = c("*" = .10, "**" = .05, "***" = .01),
+  gof_map = tibble::tribble(
+    ~raw,    ~clean,         ~fmt,
+    "nobs",  "Observations", 0
+  ),
+  output = "flextable"
+) %>%
+  theme_booktabs() %>%
+  align(j = 1, align = "left", part = "all") %>%
+  align(j = 2, align = "center", part = "all") %>%
+  fontsize(size = 10, part = "all") %>%
+  autofit() %>%
+  set_caption("Tableau X. Effet des nudges sur la conformité fiscale") %>%
+  add_footer_lines(
+    c(
+      "Variable dépendante : taille d’effet winsorisée.",
+      "Remarque : erreurs-types clusterisées au niveau de l’article entre parenthèses.",
+      "*** p < 0,01 ; ** p < 0,05 ; * p < 0,10."
+    )
+  )
+
+tab_main_ft
+
+
+```
+
+```{r}
+wald(m_ref, "det_bin = nondet_bin")
+wald(m_ref, "det_bin = 0")
+wald(m_ref, "nondet_bin = 0")
+wald(m_ref, "no_letter_design = 0")
+```
+> Le modèle principal est estimé sans constante, de façon à identifier directement trois paramètres : l’effet de rappel, l’effet des nudges dissuasifs et l’effet des nudges non dissuasifs. La variable no_letter_design, qui vaut 1 lorsque le groupe contrôle ne reçoit aucune communication et 0 lorsqu’il reçoit une lettre de rappel, permet d’identifier l’effet moyen du rappel par comparaison entre ces deux designs expérimentaux. Les coefficients associés à det_bin et nondet_bin captent respectivement l’effet moyen des nudges dissuasifs et des nudges non dissuasifs. Dans l’article, les estimations de référence font apparaître un effet de rappel de 2,6 points de pourcentage, un effet non dissuasif de 1,2 point et un effet dissuasif de 3,1 points dans l’échantillon de référence. Dans le sous-échantillon pour lequel la conformité initiale est observée, ces ordres de grandeur restent très proches, avec des coefficients de 2,7, 1,4 et 3,2 points de pourcentage respectivement. 
+
+> Les effets totaux associés aux traitements combinant rappel et nudge s’interprètent alors comme r+n pour les nudges non dissuasifs et r+d pour les nudges dissuasifs.
+
+# 3.7 Ampleur économique des effets
+ 
+ > Afin de donner une lecture économique aux résultats, l’article rapporte les effets estimés relativement au niveau de conformité initiale du groupe de contrôle, noté c. Dans le sous-échantillon où cette information est disponible, la conformité moyenne de base est de 25 %. Les auteurs montrent alors que le rappel seul porte la conformité à 27,7 %, le rappel combiné à un nudge non dissuasif à 29,1 % , et le rappel combiné à un nudge dissuasif à 30,9 %, soit des hausses relatives de 10,8 %, 16,4 % et 23,6 %.
+
+```{r}
+
+data_c <- data_base %>%
+  filter(!is.na(baseline_compliance))
+
+if (mean(data_c$baseline_compliance, na.rm = TRUE) > 1) {
+  data_c <- data_c %>%
+    mutate(c_base = baseline_compliance / 100)
+} else {
+  data_c <- data_c %>%
+    mutate(c_base = baseline_compliance)
+}
+
+m_ref_c <- feols(
+  y ~ 0 + no_letter_design + det_bin + nondet_bin,
+  data = data_c,
+  cluster = ~paperID
+)
+
+b <- coef(m_ref_c)
+c_bar <- mean(data_c$c_base, na.rm = TRUE)
+
+amp_table <- tibble(
+  `Effet du traitement` = c(
+    "Rappel seul",
+    "Rappel + nudge non dissuasif",
+    "Rappel + nudge dissuasif"
+  ),
+  effet_pp = 100 * c(
+    b["no_letter_design"],
+    b["no_letter_design"] + b["nondet_bin"],
+    b["no_letter_design"] + b["det_bin"]
+  ),
+  niveau_post = 100 * (
+    c_bar + c(
+      b["no_letter_design"],
+      b["no_letter_design"] + b["nondet_bin"],
+      b["no_letter_design"] + b["det_bin"]
+    )
+  ),
+  variation_relative = if (isTRUE(c_bar != 0)) {
+    100 * c(
+      b["no_letter_design"],
+      b["no_letter_design"] + b["nondet_bin"],
+      b["no_letter_design"] + b["det_bin"]
+    ) / c_bar
+  } else {
+    c(NA_real_, NA_real_, NA_real_)
+  }
+)
+
+amp_table %>%
+  gt() %>%
+  cols_label(
+    `Effet du traitement` = "Effet du traitement",
+    effet_pp = "Effet estimé\n(points de pourcentage)",
+    niveau_post = "Niveau moyen après traitement (%)",
+    variation_relative = "Variation relative (%)"
+  ) %>%
+  fmt_number(
+    columns = c(effet_pp, niveau_post, variation_relative),
+    decimals = 2,
+    dec_mark = ","
+  ) %>%
+  cols_align(
+    align = "left",
+    columns = `Effet du traitement`
+  ) %>%
+  cols_align(
+    align = "center",
+    columns = c(effet_pp, niveau_post, variation_relative)
+  ) %>%
+  tab_header(
+    title = md("**Tableau 4. Ampleur économique des effets estimés**"),
+    subtitle = md(paste0(
+      "Conformité moyenne initiale de l’échantillon considéré : **",
+      round(100 * c_bar, 2), "%**"
+    ))
+  ) %>%
+  tab_source_note(
+    source_note = md(paste0(
+      "*Remarque :* les valeurs présentées sont calculées à partir des coefficients du modèle principal ",
+      "estimé sur le sous-échantillon disposant d’une mesure de conformité initiale. ",
+      "La conformité moyenne initiale est de ", round(100 * c_bar, 2), "%."
+    ))
+  ) %>%
+  tab_options(
+    table.font.size = px(12),
+    heading.align = "center",
+    heading.title.font.size = px(14),
+    heading.subtitle.font.size = px(11),
+    column_labels.font.weight = "bold",
+    table.border.top.width = px(1),
+    table.border.bottom.width = px(1),
+    heading.border.bottom.width = px(1),
+    column_labels.border.top.width = px(1),
+    column_labels.border.bottom.width = px(1),
+    data_row.padding = px(6),
+    source_notes.font.size = px(11)
+  )
+
+```
+
+
+> Afin de donner une interprétation économique aux coefficients estimés, je rapporte les effets des traitements relativement au niveau moyen de conformité initiale du groupe de contrôle, noté c. Dans la logique de l’article, les coefficients du modèle principal ne s’interprètent pas directement comme les effets totaux de chaque traitement. Le coefficient associé à no_letter_design identifie l’effet du rappel r, tandis que les coefficients de nondet_bin et det_bin mesurent respectivement les effets non dissuasif n et dissuasif d, c’est-à-dire les effets additionnels par rapport à un groupe contrôle recevant déjà une lettre de rappel. Les effets totaux pertinents pour l’analyse économique sont donc r, r+n et r+d. 
+
+
+> Dans mon sous-échantillon, le niveau moyen de conformité initiale est d’environ 25,9 %. Les résultats indiquent qu’un rappel seul accroît la conformité de 2,55 points de pourcentage, ce qui porte le niveau moyen après traitement à 28,49 %. Lorsqu’un rappel est combiné à un nudge non dissuasif, l’effet total atteint 4,02 points de pourcentage, soit un niveau après traitement de 29,96 %. Enfin, la combinaison d’un rappel et d’un nudge dissuasif produit l’effet le plus élevé, avec une hausse de 5,81 points de pourcentage et un niveau moyen après traitement de 31,75 %. En termes relatifs, ces résultats correspondent à des augmentations de 9,85 %, 15,50 % et 22,40 % par rapport au niveau initial de conformité.
+
+> Ces ordres de grandeur sont très proches de ceux rapportés dans l’article de référence. À partir d’un sous-échantillon où c est observé, les auteurs montrent qu’un rappel fait passer la conformité moyenne de 25 % à 27,7 %, qu’un rappel combiné à une incitation non dissuasive la porte à 29,1 %, et qu’un rappel combiné à une incitation dissuasive l’élève à 30,9 %. Cela correspond à des hausses relatives de 10,8 %, 16,4 % et 23,6 %. Mes résultats confirment donc que les nudges ont une ampleur économiquement significative, et que les interventions dissuasives produisent l’augmentation la plus forte de la conformité. 
+
+# 3.8 Comparaison entre types de nudges
+
+## 3.8.1 Dissuasion vs non-dissuasion avec effets fixes papier
+
+Après avoir estimé l’effet moyen des nudges, l’analyse compare plus directement les nudges dissuasifs et non dissuasifs à l’intérieur d’une même étude. Cette approche est importante car elle neutralise l’hétérogénéité entre papiers et exploite la variation intra-étude. Dans l’article, ce modèle suggère que les nudges dissuasifs augmentent la conformité d’environ 2,4 points de pourcentage de plus que les nudges non dissuasifs.
+
+```{r}
+data_fe <- data_base %>%
+  filter(det_bin %in% c(0, 1), nondet_bin %in% c(0, 1)) %>%
+  mutate(det_vs_nondet = det_bin)
+
+m_det_fe <- feols(
+  y ~ det_vs_nondet | paperID,
+  data = data_fe,
+  cluster = ~paperID
+)
+
+coef_fe <- c(
+  "det_vs_nondet" = "Deterrence vs Non-deterrence"
+)
+
+gof_fe <- tribble(
+  ~raw,         ~clean,             ~fmt,
+  "nobs",       "Observations",      0,
+  "r.squared",  "R²",                3,
+  "wr2",        "Within R²",         3
+)
+
+tab_det_fe <- modelsummary(
+  list("Within-paper comparison" = m_det_fe),
+  coef_map = coef_fe,
+  estimate = "{estimate}{stars}",
+  statistic = "({std.error})",
+  gof_map = gof_fe,
+  output = "gt"
+) %>%
+  tab_header(
+    title = md("**Comparaison intra-papier : dissuasion vs non-dissuasion**"),
+    subtitle = "Variable dépendante : taille d’effet winsorisée"
+  ) %>%
+  tab_source_note(
+    source_note = "Note : effets fixes par papier. Erreurs standards clusterisées au niveau du papier entre parenthèses. *** p < 0,01, ** p < 0,05, * p < 0,1."
+  ) %>%
+  opt_row_striping() %>%
+  tab_options(
+    table.font.size = px(13),
+    heading.title.font.size = px(16),
+    heading.subtitle.font.size = px(12),
+    data_row.padding = px(6)
+  )
+
+tab_det_fe
+
+```
+
+> Afin de comparer plus directement l’efficacité des nudges dissuasifs et non dissuasifs, j’estime une spécification avec effets fixes par papier. Cette approche exploite uniquement la variation intra-étude et neutralise ainsi les différences structurelles entre articles, telles que le pays, le contexte institutionnel, la population ciblée ou encore certaines spécificités méthodologiques propres à chaque étude. Le coefficient estimé mesure donc l’écart moyen d’efficacité entre nudges dissuasifs et non dissuasifs à l’intérieur d’un même papier.
+
+> Les résultats indiquent que les nudges dissuasifs augmentent la conformité d’environ 2,34 points de pourcentage de plus que les nudges non dissuasifs. Cet effet est positif, économiquement non négligeable et hautement significatif au seuil de 1 %. Autrement dit, lorsque l’on compare deux interventions observées dans un même cadre expérimental, les messages dissuasifs apparaissent en moyenne plus performants que les messages non dissuasifs.
+
+> Ce résultat est très proche de celui obtenu dans l’article de référence. Dans leur colonne (2) du tableau 5, les auteurs estiment un coefficient de 0,024 avec effets fixes d’étude, ce qui les conduit à conclure que les incitations dissuasives augmentent la probabilité de conformité de 2,4 points de pourcentage par rapport aux incitations non dissuasives. Mes résultats répliquent donc de manière très satisfaisante cette comparaison intra-étude. 
+
+
+> Le Within R² d’environ 0,138 indique par ailleurs que cette variable explique une part non négligeable de la variation observée à l’intérieur des études. Le R² total, plus élevé, reflète surtout la présence des effets fixes papier et doit être interprété avec davantage de prudence. Dans cette spécification, le Within R² est la mesure la plus informative.
+
+> Ce résultat renforce l’hypothèse selon laquelle la supériorité des nudges dissuasifs ne provient pas uniquement de différences entre études. Même lorsque la comparaison est réalisée à l’intérieur d’un même article, les nudges dissuasifs conservent un avantage net sur les nudges non dissuasifs. Cela constitue donc un argument fort en faveur de l’hypothèse H2.
+
+> En d’autres termes, à contexte expérimental comparable, la dissuasion produit en moyenne un gain de conformité supérieur à celui des nudges de morale fiscale.
+
+## 3.8.2 Décomposition détaillée des nudges
+
+```{r}
+
+data_detail <- data_base %>%
+  mutate(
+    nudge_detail_h = case_when(
+      deterrence == 1   ~ "Deterrence",
+      moral_appeal == 1 ~ "Moral_appeal",
+      social_norm == 1  ~ "Social_norm",
+      public_good == 1  ~ "Public_good",
+      nondet == 1       ~ "Other",
+      TRUE              ~ NA_character_
+    ),
+    nudge_detail_h = factor(
+      nudge_detail_h,
+      levels = c("Deterrence", "Moral_appeal", "Social_norm", "Public_good", "Other")
+    )
+  ) %>%
+  filter(!is.na(nudge_detail_h))
+
+m_detail_fe <- feols(
+  y ~ i(nudge_detail_h, ref = "Deterrence") | paperID,
+  data = data_detail,
+  cluster = ~paperID
+)
+
+coef_detail <- c(
+  "nudge_detail_h::Moral_appeal" = "Appels moraux",
+  "nudge_detail_h::Social_norm" = "Normes sociales",
+  "nudge_detail_h::Public_good" = "Messages de bien public",
+  "nudge_detail_h::Other" = "Autres nudges non dissuasifs"
+)
+
+gof_detail <- tribble(
+  ~raw,         ~clean,          ~fmt,
+  "nobs",       "Observations",  0,
+  "r.squared",  "R²",            3,
+  "wr2",        "R² intra",      3
+)
+
+tab_detail_fe <- modelsummary(
+  list("Comparaison intra-papier" = m_detail_fe),
+  coef_map = coef_detail,
+  estimate = "{estimate}{stars}",
+  statistic = "({std.error})",
+  stars = c("*" = .10, "**" = .05, "***" = .01),
+  gof_map = gof_detail,
+  output = "gt"
+) %>%
+  tab_header(
+    title = md("**Tableau 6. Comparaison intra-papier des types de nudges**"),
+    subtitle = "Catégorie de référence : nudges dissuasifs"
+  ) %>%
+  cols_align(
+    align = "left",
+    columns = 1
+  ) %>%
+  cols_align(
+    align = "center",
+    columns = 2
+  ) %>%
+  tab_source_note(
+    source_note = md(
+      "*Remarque :* le modèle inclut des effets fixes par article. Les erreurs-types sont clusterisées au niveau de l’article. Les coefficients mesurent un écart de taille d’effet par rapport à la catégorie de référence « nudges dissuasifs », à l’intérieur d’un même article.  
+      *** p < 0,01 ; ** p < 0,05 ; * p < 0,10."
+    )
+  ) %>%
+  tab_options(
+    table.font.size = px(12),
+    heading.align = "center",
+    heading.title.font.size = px(14),
+    heading.subtitle.font.size = px(11),
+    column_labels.font.weight = "bold",
+    table.border.top.width = px(1),
+    table.border.bottom.width = px(1),
+    heading.border.bottom.width = px(1),
+    column_labels.border.top.width = px(1),
+    column_labels.border.bottom.width = px(1),
+    data_row.padding = px(6),
+    source_notes.font.size = px(11)
+  )
+
+tab_detail_fe
+
+wald(m_detail_fe, "nudge_detail_h::Moral appeal = nudge_detail_h::Social norm")
+wald(m_detail_fe, "nudge_detail_h::Moral appeal = nudge_detail_h::Public good")
+wald(m_detail_fe, "nudge_detail_h::Social norm = nudge_detail_h::Public good")
+```
+
+```{r}
+
+b <- coef(m_detail_fe)
+V <- vcov(m_detail_fe)
+
+labels_nudges <- c(
+  "nudge_detail_h::Moral_appeal" = "Appels moraux",
+  "nudge_detail_h::Social_norm"  = "Normes sociales",
+  "nudge_detail_h::Public_good"  = "Messages de bien public",
+  "nudge_detail_h::Other"        = "Autres nudges non dissuasifs"
+)
+
+test_diff <- function(a, bname) {
+  diff <- unname(b[a] - b[bname])
+  se_diff <- sqrt(V[a, a] + V[bname, bname] - 2 * V[a, bname])
+  z <- diff / se_diff
+  p <- 2 * pnorm(abs(z), lower.tail = FALSE)
+
+  tibble(
+    coef_1 = a,
+    coef_2 = bname,
+    diff = diff,
+    se_diff = se_diff,
+    z = z,
+    p_value = p
+  )
+}
+
+tests_detail <- bind_rows(
+  test_diff("nudge_detail_h::Moral_appeal", "nudge_detail_h::Social_norm"),
+  test_diff("nudge_detail_h::Moral_appeal", "nudge_detail_h::Public_good"),
+  test_diff("nudge_detail_h::Social_norm", "nudge_detail_h::Public_good"),
+  test_diff("nudge_detail_h::Moral_appeal", "nudge_detail_h::Other"),
+  test_diff("nudge_detail_h::Social_norm", "nudge_detail_h::Other"),
+  test_diff("nudge_detail_h::Public_good", "nudge_detail_h::Other")
+) %>%
+  mutate(
+    coef_1 = recode(coef_1, !!!labels_nudges),
+    coef_2 = recode(coef_2, !!!labels_nudges),
+    comparaison = paste(coef_1, "vs", coef_2),
+    p_value_ajustee = p.adjust(p_value, method = "holm"),
+    significance = case_when(
+      p_value < 0.01 ~ "***",
+      p_value < 0.05 ~ "**",
+      p_value < 0.10 ~ "*",
+      TRUE ~ ""
+    )
+  ) %>%
+  select(comparaison, diff, se_diff, z, p_value, p_value_ajustee, significance)
+
+tab_tests_detail <- tests_detail %>%
+  gt() %>%
+  tab_header(
+    title = md("**Tableau 11. Tests de différences entre sous-catégories de nudges**"),
+    subtitle = "Comparaisons de coefficients issues du modèle à effets fixes par article"
+  ) %>%
+  cols_label(
+    comparaison = "Comparaison",
+    diff = "Différence estimée",
+    se_diff = "Erreur-type",
+    z = "Statistique z",
+    p_value = "p-value",
+    p_value_ajustee = "p-value ajustée (Holm)",
+    significance = "Signif."
+  ) %>%
+  fmt_number(
+    columns = c(diff, se_diff, z, p_value, p_value_ajustee),
+    decimals = 3,
+    dec_mark = ","
+  ) %>%
+  cols_align(
+    align = "left",
+    columns = comparaison
+  ) %>%
+  cols_align(
+    align = "center",
+    columns = c(diff, se_diff, z, p_value, p_value_ajustee, significance)
+  ) %>%
+  tab_source_note(
+    source_note = md(
+      "*Remarque :* les différences sont calculées à partir de la matrice variance-covariance du modèle à effets fixes par article. La colonne de p-values ajustées applique la correction de Holm pour tenir compte des comparaisons multiples. *** p < 0,01 ; ** p < 0,05 ; * p < 0,10."
+    )
+  ) %>%
+  tab_options(
+    table.font.size = px(12),
+    heading.align = "center",
+    heading.title.font.size = px(14),
+    heading.subtitle.font.size = px(11),
+    column_labels.font.weight = "bold",
+    table.border.top.width = px(1),
+    table.border.bottom.width = px(1),
+    heading.border.bottom.width = px(1),
+    column_labels.border.top.width = px(1),
+    column_labels.border.bottom.width = px(1),
+    data_row.padding = px(6),
+    source_notes.font.size = px(11)
+  )
+
+tab_tests_detail
+
+```
+
+> Afin d’affiner la comparaison entre types de nudges, j’estime ensuite une spécification avec effets fixes par papier en distinguant plusieurs sous-catégories de nudges non dissuasifs : appel moral, norme sociale, bien public et autres nudges non dissuasifs. Dans cette régression, la catégorie omise est celle des nudges dissuasifs. Les coefficients mesurent donc des écarts moyens d’efficacité par rapport à la dissuasion, à l’intérieur d’une même étude.
+
+> Les résultats montrent que toutes les sous-catégories de nudges non dissuasifs sont associées à des effets plus faibles que les nudges dissuasifs. Par rapport à la dissuasion, les nudges d’appel moral présentent un effet inférieur de 2,87 points de pourcentage, les nudges de norme sociale un effet inférieur de 2,27 points, les nudges de bien public un effet inférieur de 2,84 points, et la catégorie des autres nudges non dissuasifs un effet inférieur de 1,77 point. Ces écarts sont tous statistiquement significatifs.
+
+> Ces résultats suggèrent que la supériorité observée des nudges dissuasifs ne se limite pas à une opposition agrégée entre dissuasion et non-dissuasion. Même lorsque les nudges non dissuasifs sont décomposés selon le mécanisme mobilisé, aucun d’entre eux ne semble atteindre l’efficacité des messages dissuasifs. Cette conclusion est très proche de celle de l’article de référence, dont la colonne (3) du tableau 5 estime respectivement des coefficients de −0,028, −0,023, −0,029 et −0,019 pour l’appel moral, la norme sociale, le bien public et les autres nudges non dissuasifs. 
+
+> En revanche, les écarts entre les principales sous-catégories non dissuasives apparaissent faibles. L’article montre d’ailleurs que les différences entre les nudges de bien public, de norme sociale et d’appel moral ne sont pas statistiquement significatives. Autrement dit, les nudges non dissuasifs semblent globalement moins efficaces que la dissuasion, mais il n’existe pas de hiérarchie très nette entre leurs principales sous-catégories.
+
+> Bien que toutes les sous-catégories de nudges non dissuasifs soient significativement moins efficaces que les nudges dissuasifs, les écarts entre appel moral, norme sociale, bien public et autres nudges non dissuasifs ne sont pas statistiquement significatifs. Il n’apparaît donc pas de hiérarchie nette à l’intérieur des nudges non dissuasifs. Cette lecture est cohérente avec l’article de référence.
+
+> Quatre observations singleton ont été automatiquement exclues par l’estimateur à effets fixes, faute de variation intra-papier exploitable.
+
+> A ne pas oublier : Dans l’échantillon de référence, le “Reminder” du modèle principal ne correspond pas à un traitement de rappel pur observé dans la variable reminder, mais à une caractéristique du design expérimental indiquant si le groupe de contrôle reçoit une lettre de rappel ou aucune communication.
+
+
+# 3.9 Tests de robustesse
+
+> Après avoir reproduit les principaux résultats sur l’effet moyen des nudges et sur la comparaison entre types de nudges, j’examine la robustesse de ces conclusions à plusieurs choix méthodologiques. L’objectif est de vérifier que les résultats ne dépendent ni du mode d’estimation, ni du traitement des valeurs extrêmes, ni d’un petit nombre d’études particulièrement riches en estimations. Cette démarche suit directement l’article de référence, qui mobilise plusieurs estimateurs alternatifs et plusieurs variations d’échantillon dans son tableau 6.
+
+> Une première robustesse consiste à pondérer les estimations par l’inverse du carré de leur erreur standard. Cette approche donne davantage de poids aux estimations les plus précises et répond au problème d’hétéroscédasticité souvent rencontré dans les méta-régressions. L’article montre que les résultats restent globalement cohérents avec la spécification de référence sous cet estimateur.
+
+```{r}
+data_w <- data_base %>%
+  filter(!is.na(standard_error), standard_error > 0) %>%
+  mutate(weight = 1 / (standard_error^2))
+
+m_wls <- feols(
+  y ~ 0 + no_letter_design + det_bin + nondet_bin,
+  data = data_w,
+  weights = ~weight,
+  cluster = ~paperID
+)
+
+coef_main <- c(
+  "no_letter_design" = "Reminder",
+  "det_bin" = "Deterrence",
+  "nondet_bin" = "Non-deterrence"
+)
+
+gof_main <- tribble(
+  ~raw,         ~clean,        ~fmt,
+  "nobs",       "Observations", 0,
+  "r.squared",  "R²",           3,
+  "adj.r.squared", "R² ajusté", 3
+)
+
+tab_wls <- modelsummary(
+  list("WLS model" = m_wls),
+  coef_map = coef_main,
+  estimate = "{estimate}{stars}",
+  statistic = "({std.error})",
+  gof_map = gof_main,
+  output = "gt"
+) %>%
+  tab_header(
+    title = md("**Modèle pondéré (WLS) : effet des nudges sur la conformité**"),
+    subtitle = "Variable dépendante : taille d’effet winsorisée"
+  ) %>%
+  tab_source_note(
+    source_note = "Note : pondération par l’inverse du carré de l’erreur standard. Erreurs standards clusterisées au niveau du papier entre parenthèses. *** p < 0,01, ** p < 0,05, * p < 0,1."
+  ) %>%
+  opt_row_striping() %>%
+  tab_options(
+    table.font.size = px(13),
+    heading.title.font.size = px(16),
+    heading.subtitle.font.size = px(12),
+    data_row.padding = px(6)
+  )
+
+tab_wls
+
+```
+
+```{r}
+
+data_w_check <- data_w %>%
+  mutate(
+    t_calc = pure_coeff / standard_error
+  )
+
+corr_table <- data_w_check %>%
+  summarise(
+    `Corr(t_calc, pure_tval)` = cor(t_calc, pure_tval, use = "complete.obs"),
+    `Corr(t_calc, t_value)`   = cor(t_calc, t_value, use = "complete.obs")
+  ) %>%
+  tidyr::pivot_longer(
+    cols = everything(),
+    names_to = "Test",
+    values_to = "Corrélation"
+  ) %>%
+  mutate(`Corrélation` = round(`Corrélation`, 4))
+
+corr_table %>%
+  gt() %>%
+  tab_header(
+    title = md("**Vérification de cohérence des statistiques t**")
+  ) %>%
+  cols_label(
+    Test = "Comparaison",
+    `Corrélation` = "Corrélation"
+  ) %>%
+  cols_align(
+    align = "center",
+    columns = `Corrélation`
+  ) %>%
+  opt_row_striping()
+
+```
+
+```{r}
+
+top_weights <- data_w_check %>%
+  arrange(desc(weight)) %>%
+  select(
+    paperID, paper, pure_coeff, standard_error,
+    pure_tval, t_value, t_calc,
+    weight, no_letter_design, det_bin, nondet_bin
+  ) %>%
+  head(15) %>%
+  mutate(
+    pure_coeff = round(pure_coeff, 4),
+    standard_error = signif(standard_error, 3),
+    pure_tval = round(pure_tval, 3),
+    t_value = round(t_value, 3),
+    t_calc = round(t_calc, 3),
+    weight = signif(weight, 3)
+  )
+
+top_weights %>%
+  gt() %>%
+  tab_header(
+    title = md("**Observations recevant les poids les plus élevés**")
+  ) %>%
+  cols_label(
+    paperID = "Paper ID",
+    paper = "Étude",
+    pure_coeff = "Pure coeff.",
+    standard_error = "SE",
+    pure_tval = "Pure t",
+    t_value = "t_value",
+    t_calc = "t calculé",
+    weight = "Poids",
+    no_letter_design = "No letter",
+    det_bin = "Det.",
+    nondet_bin = "Non-det."
+  ) %>%
+  cols_align(
+    align = "center",
+    columns = c(pure_coeff, standard_error, pure_tval, t_value, t_calc, weight,
+                no_letter_design, det_bin, nondet_bin)
+  ) %>%
+  opt_row_striping()
+```
+
+```{r}
+
+weight_dist <- data_w %>%
+  summarise(
+    `Minimum` = min(weight, na.rm = TRUE),
+    `Médiane` = median(weight, na.rm = TRUE),
+    `P90` = quantile(weight, 0.90, na.rm = TRUE),
+    `P95` = quantile(weight, 0.95, na.rm = TRUE),
+    `P99` = quantile(weight, 0.99, na.rm = TRUE),
+    `Maximum` = max(weight, na.rm = TRUE)
+  ) %>%
+  tidyr::pivot_longer(
+    cols = everything(),
+    names_to = "Statistique",
+    values_to = "Valeur"
+  ) %>%
+  mutate(Valeur = signif(Valeur, 4))
+
+weight_dist %>%
+  gt() %>%
+  tab_header(
+    title = md("**Distribution des poids WLS**")
+  ) %>%
+  cols_label(
+    Statistique = "Statistique",
+    Valeur = "Valeur"
+  ) %>%
+  cols_align(
+    align = "center",
+    columns = Valeur
+  ) %>%
+  opt_row_striping()
+```
+
+> Lors de l’estimation de la spécification WLS, j’ai observé une divergence importante avec les résultats de l’article de référence. Alors que les auteurs obtiennent, sur 238 observations, des coefficients positifs pour le rappel, la non-dissuasion et la dissuasion, mon estimation faisait apparaître un coefficient négatif pour la composante dissuasive. Pour identifier l’origine de cette anomalie, j’ai d’abord comparé l’OLS et le WLS sur le même sous-échantillon, puis vérifié l’exclusivité des variables det_bin et nondet_bin, ainsi que la répartition des observations selon le design expérimental.
+
+> L’examen détaillé des poids a montré que quelques observations associées à des erreurs standards extrêmement faibles recevaient des poids disproportionnés dans la régression pondérée. J’en ai conclu que l’écart observé provenait moins d’un problème de spécification que d’une sensibilité excessive du WLS à ces valeurs extrêmes. J’ai donc engagé une vérification complémentaire de la cohérence entre tailles d’effet, erreurs standards et statistiques t, ainsi qu’une estimation avec poids stabilisés, afin de rapprocher mes résultats de ceux rapportés dans l’article.
+
+```{r}
+
+m_ols_sameW <- feols(
+  y ~ 0 + no_letter_design + det_bin + nondet_bin,
+  data = data_w,
+  cluster = ~paperID
+)
+
+coef_main <- c(
+  "no_letter_design" = "Contrôle sans lettre",
+  "det_bin" = "Nudges dissuasifs",
+  "nondet_bin" = "Nudges non dissuasifs"
+)
+
+gof_main <- tribble(
+  ~raw,             ~clean,          ~fmt,
+  "nobs",           "Observations",  0,
+  "r.squared",      "R²",            3,
+  "adj.r.squared",  "R² ajusté",     3
+)
+
+tab_ols_wls <- modelsummary(
+  list(
+    "MCO (même échantillon)" = m_ols_sameW,
+    "WLS" = m_wls
+  ),
+  coef_map = coef_main,
+  estimate = "{estimate}{stars}",
+  statistic = "({std.error})",
+  stars = c("*" = .10, "**" = .05, "***" = .01),
+  gof_map = gof_main,
+  output = "gt"
+) %>%
+  tab_header(
+    title = md("**Tableau 7. Comparaison entre MCO et WLS sur le même échantillon**"),
+    subtitle = "Variable dépendante : taille d’effet winsorisée"
+  ) %>%
+  cols_align(
+    align = "left",
+    columns = 1
+  ) %>%
+  cols_align(
+    align = "center",
+    columns = 2:3
+  ) %>%
+  tab_source_note(
+    source_note = md(
+      "*Remarque :* erreurs-types clusterisées au niveau de l’article entre parenthèses. Le modèle WLS est pondéré par l’inverse de la variance de l’estimation (1/SE²). *** p < 0,01 ; ** p < 0,05 ; * p < 0,10."
+    )
+  ) %>%
+  tab_options(
+    table.font.size = px(12),
+    heading.align = "center",
+    heading.title.font.size = px(14),
+    heading.subtitle.font.size = px(11),
+    column_labels.font.weight = "bold",
+    table.border.top.width = px(1),
+    table.border.bottom.width = px(1),
+    heading.border.bottom.width = px(1),
+    column_labels.border.top.width = px(1),
+    column_labels.border.bottom.width = px(1),
+    data_row.padding = px(6),
+    source_notes.font.size = px(11)
+  )
+
+tab_ols_wls
+
+```
+
+### Version WLS stabilisée 
+
+```{r}
+cut_w95 <- quantile(data_w$weight, 0.95, na.rm = TRUE)
+
+data_w_trim95 <- data_w %>%
+  mutate(weight_trim95 = pmin(weight, cut_w95))
+
+m_wls_trim95 <- feols(
+  y ~ 0 + no_letter_design + det_bin + nondet_bin,
+  data = data_w_trim95,
+  weights = ~weight_trim95,
+  cluster = ~paperID
+)
+
+coef_main <- c(
+  "no_letter_design" = "Contrôle sans lettre",
+  "det_bin" = "Nudges dissuasifs",
+  "nondet_bin" = "Nudges non dissuasifs"
+)
+
+gof_wls <- tribble(
+  ~raw,             ~clean,          ~fmt,
+  "nobs",           "Observations",  0,
+  "r.squared",      "R²",            3,
+  "adj.r.squared",  "R² ajusté",     3
+)
+
+tab_wls_compare <- modelsummary(
+  list(
+    "MCO" = m_ols_sameW,
+    "WLS" = m_wls,
+    "WLS tronqué à 95%" = m_wls_trim95
+  ),
+  coef_map = coef_main,
+  estimate = "{estimate}{stars}",
+  statistic = "({std.error})",
+  stars = c("*" = .10, "**" = .05, "***" = .01),
+  gof_map = gof_wls,
+  output = "gt"
+) %>%
+  tab_header(
+    title = md("**Tableau 7. Comparaison entre MCO, WLS et WLS tronqué**"),
+    subtitle = "Variable dépendante : taille d’effet winsorisée"
+  ) %>%
+  cols_align(
+    align = "left",
+    columns = 1
+  ) %>%
+  cols_align(
+    align = "center",
+    columns = 2:4
+  ) %>%
+  tab_source_note(
+    source_note = md(
+      "*Remarque :* erreurs-types clusterisées au niveau de l’article entre parenthèses. Le modèle WLS est pondéré par l’inverse de la variance de l’estimation (1/SE²). Dans la dernière colonne, les poids sont tronqués au 95e percentile afin de limiter l’influence des observations les plus fortement pondérées. *** p < 0,01 ; ** p < 0,05 ; * p < 0,10."
+    )
+  ) %>%
+  tab_options(
+    table.font.size = px(12),
+    heading.align = "center",
+    heading.title.font.size = px(14),
+    heading.subtitle.font.size = px(11),
+    column_labels.font.weight = "bold",
+    table.border.top.width = px(1),
+    table.border.bottom.width = px(1),
+    heading.border.bottom.width = px(1),
+    column_labels.border.top.width = px(1),
+    column_labels.border.bottom.width = px(1),
+    data_row.padding = px(6),
+    source_notes.font.size = px(11)
+  )
+
+tab_wls_compare
+
+```
+> Dans l’ensemble, les tests de robustesse confirment que les principaux résultats du chapitre ne dépendent pas d’une seule spécification économétrique. L’OLS estimé sur l’échantillon restreint aux observations disposant d’une erreur standard reste cohérent avec le modèle principal, ce qui confirme la stabilité de l’effet positif du rappel et l’avantage relatif des nudges dissuasifs. La principale difficulté est apparue dans la spécification WLS brute : contrairement à l’article, qui obtient encore des coefficients positifs pour le rappel, la non-dissuasion et la dissuasion, cette estimation s’est révélée très sensible à quelques observations recevant des poids extrêmement élevés du fait d’erreurs standards quasi nulles. Les vérifications menées sur le codage des variables, sur la cohérence entre pure_coeff, standard_error et pure_tval, ainsi que sur la structure de l’échantillon pondéré, montrent que cette divergence ne provient pas d’une erreur de construction du modèle mais d’une concentration excessive des poids. Une version du WLS avec poids stabilisés permet d’ailleurs de retrouver une hiérarchie des coefficients plus cohérente avec celle de l’article. Au total, ces exercices conduisent à retenir une conclusion générale robuste : les nudges ont un effet positif sur la conformité, et les interventions dissuasives apparaissent globalement plus efficaces que les nudges non dissuasifs, même si certaines spécifications pondérées doivent être interprétées avec prudence
+
+
+# 3.10 Hétérogénéité des effets
+
+## Introduction 
+
+> Au-delà de l’effet moyen des nudges, il est important d’examiner si leur efficacité varie selon le contexte dans lequel ils sont déployés. L’article de référence insiste précisément sur cette dimension d’hétérogénéité et introduit un vecteur de caractéristiques d’étude dans la régression de base, d’abord une à une puis conjointement. Les auteurs justifient cette stratégie par le risque de multicolinéarité et par le fait qu’une spécification trop chargée laisserait peu de variation exploitable. Les caractéristiques retenues incluent notamment la présence de contribuables en retard, l’horizon temporel de mesure, le statut de publication, l’année de l’étude, le mode de transmission du message, le type d’impôt, le type de contribuable et le niveau de développement du pays. Dans leur échantillon, plus de la moitié des estimations concernent des contribuables en retard, environ la moitié des effets sont mesurés à court terme, la plupart des communications passent par lettre physique ou numérique, et la majorité des expériences portent sur des pays à revenu élevé. 
+
+> L’objectif de cette section est donc de déterminer si l’efficacité des nudges dépend seulement de leur contenu, ou si elle varie également selon certaines caractéristiques institutionnelles et expérimentales. Cette étape permet de compléter l’analyse précédente en montrant non seulement si les nudges fonctionnent, mais aussi dans quels contextes ils semblent fonctionner davantage. Les résultats de l’article suggèrent notamment des effets plus forts chez les contribuables en retard, à court terme, et lors de visites en personne, tandis que les différences selon le type d’impôt, le statut de publication ou l’année apparaissent moins marquées. Les auteurs observent aussi des effets apparemment plus faibles dans les pays à revenu faible ou intermédiaire, tout en soulignant le caractère suggestif de cette dernière conclusion. 
+
+> L’article identifie comme caractéristiques importantes : le fait d’être late payer, l’horizon court/long (moins ou plus de deux mois), le statut de publication, l’année, le mode de communication, le type d’impôt et le niveau de développement. Les auteurs présentent ces variables comme des caractéristiques déterminantes des ECR de nudging. Pour évaluer ces dimensions, j’introduis les caractéristiques d’étude d’abord séparément, puis conjointement, en conservant les trois variables de base du modèle principal : no_letter_design, det_bin et nondet_bin.
+
+> Au-delà de l’effet moyen, l’efficacité des nudges peut varier selon le contexte dans lequel ils sont déployés. L’article met en évidence plusieurs caractéristiques d’étude susceptibles de modifier leur ampleur, notamment la présence de contribuables déjà en retard, l’horizon temporel de mesure, le canal de communication, le type d’impôt ou encore le niveau de développement du pays. J’examine donc ces dimensions à travers des spécifications ajoutant les caractéristiques d’étude une à une, puis conjointement
+
+## Statistiques descriptives 
+
+```{r}
+
+# Base préparée
+data_desc <- data_base %>%
+  mutate(
+    late_f = haven::as_factor(late_payer),
+    short_f = factor(
+      shortrun,
+      levels = c(0, 1),
+      labels = c("Long terme", "Court terme")
+    ),
+    delivery_f = haven::as_factor(delivery),
+    tax_f = haven::as_factor(tax),
+    dev_f = haven::as_factor(devlevel)
+  )
+
+# Fonction descriptive
+make_desc <- function(data, var, var_name) {
+  data %>%
+    group_by({{ var }}) %>%
+    summarise(
+      n = n(),
+      pct = 100 * n() / nrow(data),
+      mean_y = mean(y, na.rm = TRUE),
+      median_y = median(y, na.rm = TRUE),
+      sd_y = sd(y, na.rm = TRUE),
+      .groups = "drop"
+    ) %>%
+    mutate(
+      variable = var_name,
+      modalite = as.character({{ var }}),
+      n_pct = paste0(n, " (", sprintf("%.1f", pct), "%)")
+    ) %>%
+    select(variable, modalite, n_pct, mean_y, median_y, sd_y)
+}
+
+# Construire les blocs
+desc_late <- make_desc(data_desc, late_f, "Type d'échantillon")
+desc_short <- make_desc(data_desc, short_f, "Horizon temporel")
+desc_delivery <- make_desc(data_desc, delivery_f, "Mode de transmission")
+desc_dev <- make_desc(data_desc, dev_f, "Niveau de développement")
+desc_tax <- make_desc(data_desc, tax_f, "Type d'impôt")
+
+# Fusionner
+desc_all <- bind_rows(
+  desc_late,
+  desc_short,
+  desc_delivery,
+  desc_dev,
+  desc_tax
+) %>%
+  mutate(
+    mean_y = round(mean_y, 4),
+    median_y = round(median_y, 4),
+    sd_y = round(sd_y, 4)
+  )
+
+tab_desc_all <- desc_all %>%
+  gt(groupname_col = "variable") %>%
+  tab_header(
+    title = md("**Statistiques descriptives des caractéristiques d’étude**"),
+    subtitle = "Échantillon de référence"
+  ) %>%
+  cols_label(
+    modalite = "Modalité",
+    n_pct = "N (%)",
+    mean_y = "Moyenne",
+    median_y = "Médiane",
+    sd_y = "Écart-type"
+  ) %>%
+  fmt_number(
+    columns = c(mean_y, median_y, sd_y),
+    decimals = 4
+  ) %>%
+  cols_align(
+    align = "center",
+    columns = c(n_pct, mean_y, median_y, sd_y)
+  ) %>%
+  tab_source_note(
+    source_note = "Note : y correspond à la taille d’effet winsorisée."
+  ) %>%
+  opt_row_striping() %>%
+  tab_options(
+    table.font.size = px(13),
+    heading.title.font.size = px(16),
+    heading.subtitle.font.size = px(12),
+    data_row.padding = px(6)
+  )
+
+tab_desc_all
+
+```
+## Graphiques 
+
+```{r}
+ggplot(data_desc, aes(x = short_f, y = y)) +
+  geom_boxplot(fill = "grey85", color = "black") +
+  theme_classic(base_size = 13) +
+  labs(
+    title = "Taille d’effet selon l’horizon temporel",
+    x = "Horizon",
+    y = "Taille d’effet winsorisée"
+  )
+```
+
+
+```{r}
+ggplot(data_desc, aes(x = delivery_f, y = y)) +
+  geom_boxplot(fill = "grey85", color = "black") +
+  theme_classic(base_size = 13) +
+  labs(
+    title = "Taille d’effet selon le mode de transmission",
+    x = "Mode de transmission",
+    y = "Taille d’effet winsorisée"
+  )
+```
+> Avant d’estimer les modèles d’hétérogénéité, il est utile d’examiner la composition descriptive de l’échantillon selon les principales caractéristiques d’étude. Cette étape permet de situer les résultats économétriques à venir et d’identifier d’éventuels déséquilibres de taille entre catégories. Mes statistiques descriptives sont globalement cohérentes avec celles rapportées dans l’article de référence : l’échantillon de référence comprend davantage d’observations sur des late payers que sur un échantillon général, une répartition presque équilibrée entre court terme et long terme, une forte domination des interventions transmises par lettre physique, et une concentration des études dans les pays à revenu élevé et intermédiaire, les pays à faible revenu étant nettement moins représentés. L’article rapporte en effet, dans son tableau descriptif, 115 observations pour l’échantillon général contre 155 pour les mauvais payeurs, 138 observations à court terme, 175 interventions par lettre physique, 81 par voie numérique, 14 en personne, et 135 observations dans les pays à revenu élevé contre seulement 27 dans les pays à faible revenu. 
+
+> Les statistiques descriptives suggèrent déjà certaines différences d’ordre de grandeur entre catégories. Les nudges semblent plus efficaces dans les sous-échantillons de late payers que dans les échantillons généraux : la taille d’effet moyenne y est plus élevée (0,0461 contre 0,0195), de même que la médiane. Cette première observation est cohérente avec l’idée que les interventions comportementales peuvent être plus puissantes lorsqu’elles ciblent des contribuables déjà identifiés comme en retard.
+
+> L’horizon temporel semble également jouer un rôle. La moyenne et la médiane de la taille d’effet sont légèrement plus élevées à court terme qu’à long terme. Le boxplot confirme cette tendance : la distribution des effets à court terme est décalée légèrement vers le haut, avec une médiane plus élevée. Cela suggère déjà que les nudges produisent surtout un effet immédiat, qui pourrait ensuite s’atténuer avec le temps.
+
+> Le mode de transmission apparaît comme une autre dimension importante. Les interventions réalisées en personne présentent la moyenne et la médiane les plus élevées de l’échantillon, nettement au-dessus des lettres physiques et numériques. Le boxplot va dans le même sens : la distribution des effets “In Person” se situe à un niveau plus élevé. Cette lecture descriptive doit toutefois être nuancée par la très faible taille de cette catégorie, qui ne représente que 14 observations, contre 175 pour les lettres physiques. Elle reste néanmoins cohérente avec l’idée qu’une interaction directe capte davantage l’attention du contribuable qu’un simple envoi écrit.
+
+> Les statistiques selon le niveau de développement suggèrent enfin que les effets moyens sont plus élevés dans les pays à revenu élevé que dans les pays à revenu intermédiaire ou faible. Là encore, cette lecture descriptive doit être interprétée avec prudence, car les pays à faible revenu sont peu nombreux dans l’échantillon. Elle fournit néanmoins une première indication en faveur d’une hétérogénéité contextuelle.
+
+> S’agissant du type d’impôt, les écarts descriptifs existent mais doivent être lus avec retenue. Certaines catégories, comme la TVA ou les interventions portant sur plusieurs impôts, affichent des moyennes plus élevées, mais elles reposent sur de très petits effectifs. À l’inverse, les catégories les plus représentées — impôt sur le revenu et impôt foncier — présentent des tailles d’effet moyennes plus modérées. Ces différences descriptives ne suffisent donc pas à conclure à une hiérarchie robuste selon l’assiette fiscale.
+
+> Dans l’ensemble, ces statistiques descriptives suggèrent que l’efficacité des nudges pourrait varier selon le public ciblé, l’horizon temporel, le canal de transmission et, dans une moindre mesure, le contexte de développement. Les modèles économétriques qui suivent permettent de vérifier si ces écarts descriptifs restent présents une fois contrôlés le rappel, la dissuasion et la non-dissuasion. 
+
+```{r}
+
+data_chars <- data_base %>%
+  mutate(
+    late_f = haven::as_factor(late_payer),
+    short_f = factor(
+      shortrun,
+      levels = c(0, 1),
+      labels = c("Long terme", "Court terme")
+    ),
+    pub_f = haven::as_factor(pubd),
+    delivery_f = haven::as_factor(delivery),
+    tax_f = haven::as_factor(tax),
+    dev_f = haven::as_factor(devlevel)
+  )
+
+m_late <- feols(
+  y ~ 0 + no_letter_design + det_bin + nondet_bin + late_f,
+  data = data_chars,
+  cluster = ~paperID
+)
+
+m_short <- feols(
+  y ~ 0 + no_letter_design + det_bin + nondet_bin + short_f,
+  data = data_chars,
+  cluster = ~paperID
+)
+
+m_delivery <- feols(
+  y ~ 0 + no_letter_design + det_bin + nondet_bin + delivery_f,
+  data = data_chars,
+  cluster = ~paperID
+)
+
+m_tax <- feols(
+  y ~ 0 + no_letter_design + det_bin + nondet_bin + tax_f,
+  data = data_chars,
+  cluster = ~paperID
+)
+
+m_dev <- feols(
+  y ~ 0 + no_letter_design + det_bin + nondet_bin + dev_f,
+  data = data_chars,
+  cluster = ~paperID
+)
+
+m_all_chars <- feols(
+  y ~ 0 + no_letter_design + det_bin + nondet_bin +
+    late_f + short_f + pub_f + year + delivery_f + tax_f + dev_f,
+  data = data_chars,
+  cluster = ~paperID
+)
+
+coef_chars <- c(
+  "no_letter_design" = "Reminder",
+  "det_bin" = "Deterrence",
+  "nondet_bin" = "Non-deterrence",
+  "late_fGeneral Sample" = "General sample (ref. Late)",
+  "short_fLong terme" = "Long term (ref. Short term)",
+  "delivery_fPhysical Letter" = "Physical letter (ref. In person)",
+  "delivery_fDigital Letter" = "Digital letter (ref. In person)",
+  "tax_fIncome Tax" = "Income tax (ref. Multiple)",
+  "tax_fCorporate Tax" = "Corporate tax (ref. Multiple)",
+  "tax_fProperty Tax" = "Property tax (ref. Multiple)",
+  "tax_fVAT" = "VAT (ref. Multiple)",
+  "tax_fOther" = "Other tax (ref. Multiple)",
+  "dev_fLow Income" = "Low income (ref. High income)",
+  "dev_fMiddle Income" = "Middle income (ref. High income)",
+  "short_fCourt terme" = "Short term",
+  "pub_fPublished" = "Published",
+  "year" = "Year",
+  "delivery_fIn Person" = "In person",
+  "tax_fMultiple" = "Multiple taxes",
+  "dev_fHigh Income" = "High income"
+)
+
+gof_chars <- tribble(
+  ~raw,             ~clean,        ~fmt,
+  "nobs",           "Observations", 0,
+  "r.squared",      "R²",           3,
+  "adj.r.squared",  "R² ajusté",    3
+)
+
+tab_chars <- modelsummary(
+  list(
+    "Late payer" = m_late,
+    "Short run" = m_short,
+    "Delivery" = m_delivery,
+    "Tax type" = m_tax,
+    "Development" = m_dev,
+    "All controls" = m_all_chars
+  ),
+  coef_map = coef_chars,
+  estimate = "{estimate}{stars}",
+  statistic = "({std.error})",
+  gof_map = gof_chars,
+  output = "gt"
+) %>%
+  tab_header(
+    title = md("**Hétérogénéité des effets des nudges**"),
+    subtitle = "Variable dépendante : taille d’effet winsorisée"
+  ) %>%
+  tab_source_note(
+    source_note = "Note : erreurs standards clusterisées au niveau du papier entre parenthèses. Les modalités omises servent de catégories de référence. *** p < 0,01, ** p < 0,05, * p < 0,1."
+  ) %>%
+  opt_row_striping() %>%
+  tab_options(
+    table.font.size = px(13),
+    heading.title.font.size = px(16),
+    heading.subtitle.font.size = px(12),
+    data_row.padding = px(6)
+  )
+
+tab_chars
+```
+
+
+```{r}
+tab_chars_main <- modelsummary(
+  list(
+    "Late payer" = m_late,
+    "Short run" = m_short,
+    "Delivery" = m_delivery,
+    "Development" = m_dev
+  ),
+  coef_map = coef_chars,
+  estimate = "{estimate}{stars}",
+  statistic = "({std.error})",
+  gof_map = gof_chars,
+  output = "gt"
+) %>%
+  tab_header(
+    title = md("**Hétérogénéité des effets des nudges**"),
+    subtitle = "Principales caractéristiques d’étude"
+  ) %>%
+  tab_source_note(
+    source_note = "Note : erreurs standards clusterisées au niveau du papier entre parenthèses. Les modalités omises servent de catégories de référence. *** p < 0,01, ** p < 0,05, * p < 0,1."
+  ) %>%
+  opt_row_striping() %>%
+  tab_options(
+    table.font.size = px(12),
+    heading.title.font.size = px(15),
+    heading.subtitle.font.size = px(11),
+    data_row.padding = px(5)
+  )
+
+tab_chars_main
+```
+
+
+> Les statistiques descriptives suggèrent déjà que l’efficacité des nudges varie selon le contexte de mise en œuvre. D’abord, les expériences ciblant des late payers représentent la majorité de l’échantillon (57,4 % contre 42,6 % pour le general sample) et présentent des tailles d’effet nettement plus élevées, avec une moyenne de 0,0461 contre 0,0195 dans l’échantillon général. Ensuite, les effets observés à court terme sont légèrement supérieurs à ceux mesurés à long terme : la moyenne passe de 0,0333 à 0,0362 et la médiane de 0,0175 à 0,0240, ce que confirme visuellement le boxplot. Le mode de transmission suggère aussi une forte hétérogénéité : les interventions en personne, bien que très peu nombreuses (14 observations, soit 5,2 % de l’échantillon), affichent de loin la moyenne et la médiane les plus élevées (0,0630 et 0,0725), bien au-dessus des lettres physiques et numériques. Enfin, les pays à revenu élevé présentent des tailles d’effet moyennes plus importantes que les pays à revenu intermédiaire ou faible, tandis que les différences selon le type d’impôt apparaissent plus dispersées et plus difficiles à interpréter, certaines catégories reposant sur de très petits effectifs. Ces constats descriptifs rejoignent déjà l’intuition de l’article selon laquelle les nudges semblent plus efficaces chez les contribuables en retard, à court terme, et dans certains contextes de mise en œuvre.
+
+> Les régressions d’hétérogénéité confirment dans l’ensemble ces premiers constats. Dans les spécifications où les caractéristiques d’étude sont introduites séparément, les trois coefficients de base du modèle principal demeurent positifs et relativement stables. L’effet de rappel (no_letter_design) se situe autour de 2,3 à 2,8 points de pourcentage, l’effet dissuasif (det_bin) entre 3,8 et 5,6 points, et l’effet non dissuasif (nondet_bin) entre 1,7 et 3,8 points. Cette stabilité est importante, car elle montre que le résultat central du mémoire — un effet positif des nudges, plus marqué pour les composantes dissuasives — ne disparaît pas lorsque l’on tient compte des caractéristiques contextuelles des études. Cette lecture est cohérente avec le tableau 7 de l’article, dans lequel les coefficients du rappel, de la non-dissuasion et de la dissuasion restent eux aussi positifs dans les différentes colonnes. 
+
+> Le modèle relatif aux contribuables en retard confirme clairement l’impression donnée par les statistiques descriptives. La catégorie de référence étant ici Late, le coefficient négatif de late_fGeneral Sample indique que les effets sont plus faibles dans l’échantillon général que dans les sous-échantillons de retardataires. Autrement dit, les nudges semblent particulièrement efficaces lorsqu’ils ciblent des contribuables déjà en situation de retard. Ce résultat est pleinement cohérent avec l’article, qui trouve également un effet plus important dans les échantillons de late payers.
+
+> Le modèle portant sur l’horizon temporel va dans le même sens que les descriptifs. Le boxplot montrait déjà une distribution légèrement décalée vers le haut à court terme, et la régression confirme cette intuition : la catégorie de référence étant le court terme, le coefficient négatif de short_fLong terme signifie que les effets mesurés au-delà de deux mois sont plus faibles que ceux observés immédiatement après l’intervention. Cela suggère que l’impact des nudges tend à s’atténuer avec le temps, ce qui rejoint directement l’interprétation proposée dans l’article. 
+
+> Les résultats relatifs au mode de transmission sont également cohérents avec les descriptifs. Les interventions en personne constituent la catégorie de référence, et les coefficients négatifs associés à delivery_fPhysical Letter et delivery_fDigital Letter indiquent que les lettres physiques et numériques sont moins efficaces que les interactions directes. Cette conclusion prolonge l’observation descriptive selon laquelle la catégorie In Person présentait la moyenne et la médiane les plus élevées de l’échantillon. Il faut toutefois rappeler que cette catégorie repose sur seulement 14 observations, ce qui invite à une certaine prudence. Malgré cela, le résultat rejoint celui de l’article, qui montre également que les visites en personne obtiennent les effets les plus élevés.
+
+> En revanche, les résultats par type d’impôt restent plus difficiles à interpréter. Les statistiques descriptives montrent bien quelques écarts de moyenne — par exemple des niveaux relativement élevés pour la TVA ou la catégorie Multiple — mais ces catégories sont très peu représentées. La régression confirme qu’aucune hiérarchie robuste ne se dégage selon l’assiette fiscale : les coefficients sont globalement faibles et peu précis lorsqu’ils sont lus relativement à la catégorie de référence Multiple. Cette absence de résultat net rejoint la prudence de l’article, qui ne met pas non plus en évidence de différences systématiques solides selon le type d’impôt. 
+
+> S’agissant du niveau de développement, les statistiques descriptives montraient déjà des effets moyens plus élevés dans les pays à revenu élevé que dans les pays à revenu intermédiaire ou faible. La régression va dans le même sens : la catégorie de référence étant High Income, les coefficients négatifs de dev_fLow Income et dev_fMiddle Income suggèrent que les nudges sont moins efficaces dans les contextes moins développés. Cette structure est cohérente avec celle du tableau 7 de l’article, même si les auteurs soulignent eux-mêmes que cette lecture reste suggestive plutôt que strictement causale, notamment parce que certaines catégories sont moins représentées.
+
+> La spécification incluant l’ensemble des contrôles doit toutefois être interprétée avec davantage de prudence. Si certains résultats restent plausibles — notamment le signe positif de l’effet de rappel et l’avantage des interventions en personne — les coefficients associés à det_bin et nondet_bin deviennent ici anormalement élevés et très imprécis. Cette instabilité suggère qu’une fois tous les contrôles introduits simultanément, la variation exploitable devient beaucoup plus faible et les problèmes de colinéarité plus importants. Cette difficulté n’est pas surprenante : l’article justifie précisément la présentation des contrôles d’abord séparément, puis conjointement, en signalant qu’une spécification trop chargée devient rapidement plus difficile à interpréter. Dans ce cadre, les colonnes où les caractéristiques sont introduites une à une apparaissent comme les plus informatives économiquement.
+
+> Au total, l’analyse d’hétérogénéité est d’autant plus convaincante qu’elle s’appuie sur une lecture cohérente entre statistiques descriptives et résultats économétriques. Les descriptifs laissaient déjà entrevoir des effets plus forts chez les late payers, légèrement plus élevés à court terme, et nettement plus importants pour les interventions en personne. Les régressions confirment globalement ces intuitions. En revanche, les différences selon le type d’impôt restent limitées, tandis que les écarts selon le niveau de développement doivent être interprétés avec prudence. Ces résultats prolongent donc les conclusions du modèle principal : les nudges sont globalement efficaces, mais leur performance dépend aussi des conditions concrètes dans lesquelles ils sont appliqués.
+
+###2ème version 
+
+> Les statistiques descriptives suggèrent déjà que l’efficacité des nudges varie selon le contexte de mise en œuvre. Les expériences ciblant des late payers représentent la majorité de l’échantillon et présentent des tailles d’effet moyennes nettement plus élevées que celles observées dans l’échantillon général. De même, les effets paraissent légèrement plus forts à court terme qu’à long terme, ce que confirme le boxplot, et les interventions réalisées en personne affichent les niveaux moyens et médians les plus élevés, bien qu’elles soient peu nombreuses. Enfin, les pays à revenu élevé présentent des tailles d’effet supérieures à celles observées dans les pays à revenu intermédiaire ou faible, tandis que les différences selon le type d’impôt restent descriptivement plus dispersées et plus difficiles à interpréter en raison de faibles effectifs dans certaines catégories. Ces premiers constats rejoignent déjà l’intuition de l’article, selon laquelle les nudges semblent particulièrement efficaces chez les contribuables en retard, à court terme et dans certains contextes de mise en œuvre.
+
+> Les modèles économétriques confirment dans l’ensemble cette lecture descriptive. Lorsque les caractéristiques d’étude sont introduites séparément, les trois coefficients de base du modèle principal demeurent positifs et relativement stables : l’effet de rappel (no_letter_design) reste compris entre 2,3 et 2,8 points de pourcentage, l’effet dissuasif (det_bin) entre 3,8 et 5,6 points, et l’effet non dissuasif (nondet_bin) entre 1,7 et 3,8 points. Cette stabilité montre que le résultat principal — un effet positif des nudges, plus marqué pour les composantes dissuasives — ne disparaît pas lorsque l’on tient compte du contexte des études. 
+
+> Le modèle relatif aux contribuables en retard confirme que les nudges sont plus efficaces lorsqu’ils ciblent des late payers. La catégorie de référence étant ici Late, le coefficient négatif de late_fGeneral Sample indique que les effets sont plus faibles dans l’échantillon général. Le modèle portant sur l’horizon temporel conduit à une conclusion similaire : la catégorie de référence étant le court terme, le coefficient négatif de short_fLong terme signifie que les effets s’atténuent au-delà de deux mois. Les résultats sur le mode de transmission vont également dans le même sens que les descriptifs : les interventions en personne, qui constituent la catégorie de référence, apparaissent plus efficaces que les lettres physiques et numériques.
+
+> En revanche, les résultats par type d’impôt demeurent plus faibles et moins précis, ce qui ne permet pas d’identifier une hiérarchie robuste selon l’assiette fiscale. De même, les coefficients relatifs au niveau de développement suggèrent des effets plus faibles dans les pays à revenu faible ou intermédiaire que dans les pays à revenu élevé, mais cette conclusion doit être interprétée avec prudence. Elle est cohérente avec l’article, qui insiste lui aussi sur le caractère suggestif de cette hétérogénéité. 
+
+> La spécification incluant simultanément l’ensemble des contrôles doit enfin être lue avec davantage de réserve. Si certains signes restent plausibles, les coefficients associés aux variables principales deviennent anormalement élevés et très imprécis, ce qui suggère une colinéarité importante et une réduction de la variation résiduelle exploitable. Dans cette perspective, les colonnes où les caractéristiques sont introduites séparément apparaissent comme les plus informatives pour l’interprétation économique. Au total, l’analyse d’hétérogénéité confirme que les nudges sont globalement efficaces, mais que leur performance dépend aussi des conditions concrètes dans lesquelles ils sont appliqués.
+
+
+
+# 3.11 Extension personnelle : paiement, dépôt et déclaration
+
+## 3.11.1 Introduction de la section
+
+> L’analyse d’hétérogénéité a permis de montrer que l’efficacité des nudges varie selon plusieurs dimensions du contexte de mise en œuvre, notamment le type de contribuables ciblés, l’horizon temporel et le mode de transmission. Ces résultats restent toutefois fondés sur des caractéristiques générales des études. Une question complémentaire consiste alors à se demander si l’efficacité des nudges dépend aussi de la nature précise du comportement de conformité observé. En d’autres termes, un même nudge agit-il de la même manière selon qu’il cherche à accroître la probabilité de payer, de déposer une déclaration ou de déclarer correctement les revenus ? Pour répondre à cette question, la section suivante propose une extension personnelle de l’analyse en distinguant les estimations selon le type de comportement fiscal étudié.
+
+## 3.11.2 Construction de la variable compliance_type
+
+```{r}
+data_ext <- data_base %>%
+  mutate(
+    compliance_type = case_when(
+      ptp == 1 ~ "Payment",
+      ptf == 1 ~ "Filing",
+      ptr == 1 ~ "Reporting",
+      TRUE ~ "Other"
+    ),
+    compliance_type = factor(
+      compliance_type,
+      levels = c("Payment", "Filing", "Reporting", "Other")
+    )
+  )
+
+```
+
+## 3.11.3 Statistiques descriptives
+
+### Tableau descriptif à mettre dans le corps
+```{r}
+
+desc_compliance <- data_ext %>%
+  filter(compliance_type != "Other") %>%
+  group_by(compliance_type) %>%
+  summarise(
+    n = n(),
+    pct_total = 100 * n() / nrow(data_base),
+    mean_y = mean(y, na.rm = TRUE),
+    median_y = median(y, na.rm = TRUE),
+    sd_y = sd(y, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    `N (%)` = paste0(n, " (", sprintf("%.1f", pct_total), "%)")
+  ) %>%
+  select(compliance_type, `N (%)`, mean_y, median_y, sd_y)
+
+desc_compliance %>%
+  gt() %>%
+  cols_label(
+    compliance_type = "Type de conformité",
+    mean_y = "Moyenne de y",
+    median_y = "Médiane de y",
+    sd_y = "Écart-type de y"
+  ) %>%
+  fmt_number(
+    columns = c(mean_y, median_y, sd_y),
+    decimals = 4
+  ) %>%
+  tab_header(
+    title = md("**Statistiques descriptives selon le type de conformité**")
+  ) %>%
+  tab_source_note(
+    source_note = "Lecture : y correspond à la taille d’effet winsorisée."
+  ) %>%
+  cols_align(
+    align = "center",
+    columns = c(`N (%)`, mean_y, median_y, sd_y)
+  ) %>%
+  opt_row_striping()
+```
+
+## 3.11.4 Graphique descriptif
+
+```{r}
+ggplot(
+  data_ext %>% filter(compliance_type != "Other"),
+  aes(x = compliance_type, y = y)
+) +
+  geom_boxplot(fill = "grey85", color = "black") +
+  theme_classic(base_size = 13) +
+  labs(
+    title = "Taille d’effet selon le type de conformité",
+    x = "Type de conformité",
+    y = "Taille d’effet winsorisée"
+  )
+```
+> Avant d’estimer les modèles par sous-échantillon, il est utile d’examiner la distribution descriptive des estimations selon le type de comportement de conformité observé. L’échantillon est dominé par les mesures de paiement (Payment), qui regroupent 157 observations, contre 54 pour le dépôt (Filing) et 39 pour la déclaration/reporting (Reporting). Cette structure suggère d’emblée que les estimations relatives au paiement seront mécaniquement plus précises que celles portant sur les autres dimensions de la conformité. Elle est cohérente avec l’article de référence, qui souligne que la probabilité de payer représente environ 58 % des données utilisées dans cette partie de l’analyse. 
+
+> Les statistiques descriptives montrent ensuite que les tailles d’effet moyennes sont positives dans les trois catégories, mais avec des ordres de grandeur légèrement différents. La moyenne de la taille d’effet winsorisée est la plus élevée pour Payment (0,0374), suivie de Reporting (0,0365), puis de Filing (0,0299). La médiane est également plus élevée pour Payment (0,0260) que pour Filing (0,0155) et Reporting (0,0180). Cela suggère déjà que les nudges pourraient être plus efficaces sur la probabilité de payer que sur les autres comportements de conformité.
+
+> Le boxplot confirme cette lecture descriptive. La distribution des effets pour Payment est légèrement décalée vers le haut, avec une médiane plus élevée et une concentration plus importante des observations à des niveaux positifs. Les distributions de Filing et Reporting restent elles aussi globalement positives, mais apparaissent un peu plus basses en tendance centrale. En revanche, les trois catégories conservent une dispersion importante et présentent plusieurs valeurs élevées, ce qui montre que l’hétérogénéité des effets demeure forte quel que soit le comportement étudié.
+
+> Ces résultats descriptifs ne permettent pas encore de conclure que les nudges sont significativement plus efficaces sur le paiement que sur le dépôt ou la déclaration. Ils indiquent toutefois deux éléments importants pour la suite de l’analyse. D’une part, les effets semblent positifs pour les trois dimensions de la conformité extensive, ce qui est cohérent avec la définition retenue dans l’article, qui regroupe la probabilité de payer, de déposer ou de déclarer parmi les principales mesures de conformité extensive. D’autre part, la domination numérique de la catégorie Payment implique que les résultats économétriques seront probablement plus précis pour cette dimension que pour les sous-échantillons plus petits de Filing et Reporting.
+
+###version 2
+
+> Les statistiques descriptives montrent que l’extension par type de conformité repose sur des sous-échantillons de taille inégale. La catégorie Payment domine nettement l’échantillon, avec 157 observations, contre 54 pour Filing et 39 pour Reporting. Cette structure est cohérente avec l’article, qui indique que la probabilité de payer représente environ 58 % des données. Les tailles d’effet moyennes sont positives dans les trois catégories, mais plus élevées pour Payment (0,0374) que pour Filing (0,0299) et légèrement au-dessus de Reporting (0,0365). Le boxplot confirme que la distribution des effets est légèrement plus favorable au paiement, même si les trois sous-groupes conservent une forte dispersion. Ces constats descriptifs suggèrent que les nudges pourraient être particulièrement efficaces sur la probabilité de payer, tout en appelant à la prudence pour les catégories moins représentées.
+
+## 3.11.5 Régressions séparées par type de conformité
+
+```{r}
+
+m_pay <- feols(
+  y ~ 0 + no_letter_design + det_bin + nondet_bin,
+  data = data_ext %>% filter(compliance_type == "Payment"),
+  cluster = ~paperID
+)
+
+m_file <- feols(
+  y ~ 0 + no_letter_design + det_bin + nondet_bin,
+  data = data_ext %>% filter(compliance_type == "Filing"),
+  cluster = ~paperID
+)
+
+m_rep <- feols(
+  y ~ 0 + no_letter_design + det_bin + nondet_bin,
+  data = data_ext %>% filter(compliance_type == "Reporting"),
+  cluster = ~paperID
+)
+
+coef_main <- c(
+  "no_letter_design" = "Reminder",
+  "det_bin" = "Deterrence",
+  "nondet_bin" = "Non-deterrence"
+)
+
+gof_main <- tribble(
+  ~raw,             ~clean,        ~fmt,
+  "nobs",           "Observations", 0,
+  "r.squared",      "R²",           3,
+  "adj.r.squared",  "R² ajusté",    3
+)
+
+tab_compliance <- modelsummary(
+  list(
+    "Payment" = m_pay,
+    "Filing" = m_file,
+    "Reporting" = m_rep
+  ),
+  coef_map = coef_main,
+  estimate = "{estimate}{stars}",
+  statistic = "({std.error})",
+  gof_map = gof_main,
+  output = "gt"
+) %>%
+  tab_header(
+    title = md("**Effet des nudges selon le type de conformité**"),
+    subtitle = "Variable dépendante : taille d’effet winsorisée"
+  ) %>%
+  tab_source_note(
+    source_note = "Note : erreurs standards clusterisées au niveau du papier entre parenthèses. *** p < 0,01, ** p < 0,05, * p < 0,1."
+  ) %>%
+  opt_row_striping() %>%
+  tab_options(
+    table.font.size = px(13),
+    heading.title.font.size = px(16),
+    heading.subtitle.font.size = px(12),
+    data_row.padding = px(6)
+  )
+
+tab_compliance
+
+```
+> Les régressions séparées par type de conformité prolongent utilement les constats issus des statistiques descriptives. Celles-ci montraient déjà que la catégorie Payment domine l’échantillon, avec 157 observations, contre 54 pour Filing et 39 pour Reporting. Elles suggéraient également que les tailles d’effet moyennes étaient légèrement plus élevées pour Payment que pour Filing, tandis que Reporting occupait une position intermédiaire. Cette structure est importante, car elle laisse attendre des estimations plus précises pour le paiement que pour les deux autres dimensions de la conformité, moins représentées dans l’échantillon. Elle est cohérente avec l’article de référence, qui souligne que la probabilité de payer représente environ 60 % des données utilisées dans cette partie de l’analyse. 
+
+> Les résultats économétriques confirment d’abord que les trois composantes du modèle principal conservent des coefficients positifs dans les trois sous-échantillons. Autrement dit, quel que soit le comportement étudié — paiement, dépôt ou déclaration — le rappel, la composante dissuasive et la composante non dissuasive vont toutes dans le sens d’une amélioration de la conformité. Ce constat est cohérent avec les statistiques descriptives, qui montraient déjà des tailles d’effet moyennes positives dans les trois catégories. Il suggère que l’efficacité des nudges ne se limite pas à une seule dimension du comportement fiscal, mais s’étend à plusieurs formes de conformité extensive. 
+
+
+> Le sous-échantillon Payment est celui pour lequel les résultats sont les plus nets. Le coefficient de rappel (no_letter_design) est positif et significatif, de l’ordre de 2,7 points de pourcentage. La composante dissuasive (det_bin) atteint 3,6 points et est fortement significative, tandis que la composante non dissuasive (nondet_bin) est positive, autour de 1,5 point, et significative au seuil de 5 %. Cette hiérarchie est particulièrement cohérente avec les descriptifs : Payment présentait déjà la moyenne et la médiane les plus élevées de l’échantillon, et c’est aussi dans cette catégorie que les coefficients sont les plus précisément estimés. On peut donc conclure que les nudges agissent de manière robuste sur la probabilité de payer, avec un avantage clair pour les interventions dissuasives.
+
+> Le sous-échantillon Filing présente une image plus atténuée. Les trois coefficients restent positifs, mais aucun n’est statistiquement significatif. Cette absence de significativité ne signifie pas nécessairement que les nudges sont inefficaces sur le dépôt de déclaration ; elle reflète aussi la faible taille du sous-échantillon et, par conséquent, des erreurs standards plus élevées. Cette lecture est cohérente avec les statistiques descriptives, qui montraient déjà une taille d’effet moyenne plus faible pour Filing que pour Payment, ainsi qu’une médiane plus basse. L’ensemble suggère donc que les nudges pourraient agir sur le dépôt, mais que l’échantillon disponible ne permet pas d’identifier cet effet avec suffisamment de précision.
+
+> Le cas de Reporting est intermédiaire. Le coefficient de rappel est ici le plus élevé des trois sous-échantillons, autour de 4,8 points de pourcentage, mais il n’est que faiblement significatif. Les composantes dissuasive et non dissuasive restent positives, mais ne sont pas significatives. Là encore, l’interprétation doit être prudente : la catégorie Reporting repose sur seulement 39 observations. Or les statistiques descriptives montraient déjà une dispersion relativement forte dans ce sous-groupe, avec un écart-type supérieur à celui de Payment et de Filing. Cette combinaison d’un petit effectif et d’une forte hétérogénéité rend les estimations plus instables.
+
+> Pris ensemble, ces résultats suggèrent que l’efficacité des nudges varie selon le comportement ciblé, mais surtout en termes de précision et d’ampleur identifiable. Le paiement apparaît comme la dimension sur laquelle les nudges agissent le plus clairement, ce qui est cohérent à la fois avec sa place centrale dans l’échantillon et avec ses statistiques descriptives plus favorables. À l’inverse, les résultats sur le dépôt et la déclaration restent plus fragiles, moins parce que les coefficients changent de signe que parce que les sous-échantillons sont plus petits et les estimations moins précises. Cette extension conduit donc à une conclusion nuancée : les nudges semblent positifs pour les trois types de conformité, mais leur efficacité est empiriquement la mieux établie pour la probabilité de payer.
+
+##version 2 
+
+> Les régressions séparées par type de conformité confirment l’intérêt des statistiques descriptives présentées en amont. La catégorie Payment, qui regroupe de loin le plus grand nombre d’observations, est aussi celle où les résultats sont les plus nets : le rappel, la composante dissuasive et la composante non dissuasive y sont tous positifs, et les deux premières dimensions sont significatives, avec un avantage marqué pour la dissuasion. Cette hiérarchie est cohérente avec les descriptifs, qui montraient déjà une moyenne et une médiane plus élevées pour le paiement. En revanche, pour Filing et Reporting, les coefficients restent positifs mais deviennent beaucoup moins précis, ce qui tient probablement à la taille réduite des sous-échantillons et à une plus forte dispersion des effets. L’extension suggère donc que les nudges agissent positivement sur les trois comportements étudiés, mais que leur efficacité est empiriquement la plus clairement identifiée pour la probabilité de payer.
+
+### 3.11.6 Modèle avec interaction
+
+> Afin de tester plus formellement si ces différences entre paiement, dépôt et déclaration sont statistiquement significatives, j’estime ensuite une spécification avec interaction entre le type de nudge et le type de conformité observé.
+
+```{r}
+
+m_inter_outcome <- feols(
+  y ~ 0 + no_letter_design +
+    det_bin * compliance_type +
+    nondet_bin * compliance_type,
+  data = data_ext %>% filter(compliance_type != "Other"),
+  cluster = ~paperID
+)
+
+coef_labels <- c(
+  "no_letter_design" = "Reminder (ref. Payment)",
+  "det_bin" = "Deterrence (ref. Payment)",
+  "nondet_bin" = "Non-deterrence (ref. Payment)",
+  "compliance_typeFiling" = "Filing",
+  "compliance_typeReporting" = "Reporting",
+  "det_bin:compliance_typeFiling" = "Deterrence × Filing",
+  "det_bin:compliance_typeReporting" = "Deterrence × Reporting",
+  "nondet_bin:compliance_typeFiling" = "Non-deterrence × Filing",
+  "nondet_bin:compliance_typeReporting" = "Non-deterrence × Reporting"
+)
+
+gof_inter <- tribble(
+  ~raw,             ~clean,        ~fmt,
+  "nobs",           "Observations", 0,
+  "r.squared",      "R²",           3,
+  "adj.r.squared",  "R² ajusté",    3
+)
+
+tab_interaction <- modelsummary(
+  list("Interaction" = m_inter_outcome),
+  coef_map = coef_labels,
+  estimate = "{estimate}{stars}",
+  statistic = "({std.error})",
+  gof_map = gof_inter,
+  output = "gt"
+) %>%
+  tab_header(
+    title = md("**Modèle avec interaction : type de nudge × type de conformité**"),
+    subtitle = "Catégorie de référence : Payment"
+  ) %>%
+  tab_source_note(
+    source_note = "Note : erreurs standards clusterisées au niveau du papier entre parenthèses. Les coefficients d’interaction mesurent l’écart supplémentaire par rapport à la catégorie de référence « Payment ». *** p < 0,01, ** p < 0,05, * p < 0,1."
+  ) %>%
+  opt_row_striping() %>%
+  tab_options(
+    table.font.size = px(13),
+    heading.title.font.size = px(16),
+    heading.subtitle.font.size = px(12),
+    data_row.padding = px(6)
+  )
+
+tab_interaction
+
+```
+
+> Les statistiques descriptives suggéraient que les nudges étaient légèrement plus efficaces sur le paiement que sur le dépôt ou la déclaration : la catégorie Payment concentre la plus grande partie de l’échantillon et présente aussi la moyenne et la médiane de taille d’effet les plus élevées. Le modèle d’interaction permet de vérifier si ces écarts descriptifs correspondent à de vraies différences économétriquement significatives.
+
+> Dans cette spécification, la catégorie de référence est Payment. Le coefficient positif et significatif de no_letter_design indique qu’à comportement donné, le rappel reste associé à une augmentation de la conformité d’environ 2,8 points de pourcentage. Le coefficient de det_bin, positif et faiblement significatif, suggère qu’au sein de la catégorie Payment, la composante dissuasive est associée à un effet supplémentaire d’environ 2,1 points de pourcentage par rapport à la catégorie de comparaison implicite. Ce résultat est cohérent avec les régressions séparées, qui montraient déjà que la hiérarchie entre rappel, non-dissuasion et dissuasion était la plus nette pour le paiement.
+
+> En revanche, les coefficients associés à Filing et Reporting ne sont pas statistiquement significatifs. Cela signifie qu’une fois le modèle estimé formellement, on ne met pas en évidence de différence nette de niveau entre ces comportements et la catégorie de référence Payment. Autrement dit, les écarts observés dans les statistiques descriptives — en particulier le fait que Filing présente une moyenne plus faible — ne suffisent pas, à eux seuls, à établir une différence statistiquement robuste.
+
+> Les termes d’interaction Dissuasion × Filing et Dissuasion × Reporting sont eux aussi quasiment nuls et non significatifs. C’est le résultat le plus important de cette spécification : il suggère que l’avantage relatif de la dissuasion observé pour Payment ne diffère pas significativement pour Filing ou Reporting. Autrement dit, même si les statistiques descriptives donnaient l’impression que le paiement était la dimension la plus sensible aux nudges, le test formel d’interaction ne permet pas de conclure à une hétérogénéité forte de l’effet dissuasif selon le type de conformité.
+
+> Cette conclusion doit toutefois être interprétée avec prudence. Les sous-échantillons Filing et surtout Reporting sont beaucoup plus petits que le sous-échantillon Payment, ce qui réduit la précision des estimations et augmente la difficulté à détecter des différences statistiquement significatives. Ainsi, l’extension suggère moins une opposition nette entre types de conformité qu’une différence de précision empirique : les nudges semblent positifs dans les trois cas, mais leur effet est le plus clairement identifié pour la probabilité de payer.
+
+> Au total, cette extension montre que les nudges paraissent agir positivement sur plusieurs dimensions de la conformité extensive, mais que la supériorité apparente du paiement dans les statistiques descriptives ne se traduit pas, dans le modèle d’interaction, par des écarts suffisamment robustes pour conclure à une hétérogénéité forte selon le comportement ciblé.
+
+
+
+```{r}
+data_base %>%
+  count(nudge_detail_h) %>%
+  mutate(freq = n / sum(n))
+```
+
+```{r}
+data_base %>%
+  count(no_letter_design)
+```
+
+
+
+
+
+# Ce que je vais mettre en annexe 
+
+### Le modèle par type d'impot 
+```{r}
+
+m_tax <- feols(
+  y ~ 0 + no_letter_design + det_bin + nondet_bin + tax_f,
+  data = data_chars,
+  cluster = ~paperID
+)
+
+etable(m_tax)
+```
+
+
+
+
+
